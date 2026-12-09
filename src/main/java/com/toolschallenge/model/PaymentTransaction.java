@@ -1,5 +1,6 @@
 package com.toolschallenge.model;
 
+import com.toolschallenge.exception.PaymentException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -66,6 +67,13 @@ public class PaymentTransaction {
         this.status = status;
         this.paymentType = paymentType;
         this.installments = installments;
+    }
+
+    public void cancel() {
+        if (status != PaymentStatus.AUTHORIZED) {
+            throw PaymentException.conflict("Somente pagamentos autorizados podem ser estornados.");
+        }
+        status = PaymentStatus.CANCELED;
     }
 
     public String getId() {
