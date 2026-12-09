@@ -1,7 +1,9 @@
 package com.toolschallenge.dto;
 
-import org.junit.jupiter.api.Test;
-import tools.jackson.databind.JsonNode;
+import com.toolschallenge.model.PaymentStatus;
+import com.toolschallenge.model.PaymentType;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -10,8 +12,9 @@ class PaymentContractTests {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
-    @Test
-    void shouldReadPaymentRequest() {
+    @ParameterizedTest
+    @CsvSource({"AVISTA, 1", "PARCELADO LOJA, 2", "PARCELADO EMISSOR, 3"})
+    void shouldReadAndWritePaymentRequest(String type, String installments) {
         String json = """
                 {
                   "transacao": {
@@ -22,49 +25,54 @@ class PaymentContractTests {
                       "dataHora": "01/05/2021 18:30:00",
                       "estabelecimento": "PetShop Mundo cão"
                     },
-                    "formaPagamento": {"tipo": "AVISTA", "parcelas": "1"}
+                    "formaPagamento": {"tipo": "%s", "parcelas": "%s"}
                   }
                 }
-                """;
+                """.formatted(type, installments);
 
-        PaymentRequest.Transaction transaction = mapper.readValue(json, PaymentRequest.class).transacao();
+        PaymentRequest request = mapper.readValue(json, PaymentRequest.class);
+        PaymentTransactionRequest transaction = request.transacao();
 
         assertThat(transaction.id()).isEqualTo("100023568900001");
         assertThat(transaction.cartao()).isEqualTo("4444********1234");
-        assertThat(transaction.descricao().valor()).isEqualTo("500.50");
-        assertThat(transaction.descricao().dataHora()).isEqualTo("01/05/2021 18:30:00");
-        assertThat(transaction.descricao().estabelecimento()).isEqualTo("PetShop Mundo cão");
-        assertThat(transaction.formaPagamento()).isEqualTo(new PaymentMethodDto("AVISTA", "1"));
+        assertThat(transaction.descricao()).isEqualTo(new PaymentDescriptionRequest(
+                "500.50", "01/05/2021 18:30:00", "PetShop Mundo cão"));
+        assertThat(transaction.formaPagamento()).isEqualTo(new PaymentMethodDto(type, installments));
+        assertThat(mapper.readTree(mapper.writeValueAsString(request)))
+                .isEqualTo(mapper.readTree(json));
     }
 
-    @Test
-    void shouldWritePaymentAndRefundResponses() {
-        assertResponse("AUTORIZADO");
-        assertResponse("CANCELADO");
-    }
-
-    private void assertResponse(String status) {
-        PaymentResponse response = new PaymentResponse(new PaymentResponse.Transaction(
+    @ParameterizedTest
+    @CsvSource({"AUTHORIZED, AUTORIZADO", "DENIED, NEGADO", "CANCELED, CANCELADO"})
+    void shouldWritePaymentAndRefundResponses(PaymentStatus status, String expectedStatus) {
+        String authorizationCode = status == PaymentStatus.DENIED ? null : "147258369";
+        PaymentResponse response = new PaymentResponse(new PaymentTransactionResponse(
                 "4444********1234", "100023568900001",
-                new PaymentResponse.Description("500.50", "01/05/2021 18:30:00",
-                        "PetShop Mundo cão", "1234567890", "147258369", status),
-                new PaymentMethodDto("AVISTA", "1")));
+                new PaymentDescriptionResponse("500.50", "01/05/2021 18:30:00",
+                        "PetShop Mundo cão", "1234567890", authorizationCode, status.getValue()),
+                new PaymentMethodDto(PaymentType.CASH.getValue(), "1")));
 
-        JsonNode transaction = mapper.readTree(mapper.writeValueAsString(response)).path("transacao");
-        JsonNode description = transaction.path("descricao");
-        JsonNode paymentMethod = transaction.path("formaPagamento");
+        String expected = """
+                {
+                  "transacao": {
+                    "cartao": "4444********1234",
+                    "id": "100023568900001",
+                    "descricao": {
+                      "valor": "500.50",
+                      "dataHora": "01/05/2021 18:30:00",
+                      "estabelecimento": "PetShop Mundo cão",
+                      "nsu": "1234567890",
+                      "codigoAutorizacao": %s,
+                      "status": "%s"
+                    },
+                    "formaPagamento": {"tipo": "AVISTA", "parcelas": "1"}
+                  }
+                }
+                """.formatted(authorizationCode == null ? "null" : "\"" + authorizationCode + "\"",
+                expectedStatus);
 
-        assertThat(transaction.path("cartao").asText()).isEqualTo("4444********1234");
-        assertThat(transaction.path("id").asText()).isEqualTo("100023568900001");
-        assertThat(description.path("valor").isTextual()).isTrue();
-        assertThat(description.path("valor").asText()).isEqualTo("500.50");
-        assertThat(description.path("dataHora").asText()).isEqualTo("01/05/2021 18:30:00");
-        assertThat(description.path("estabelecimento").asText()).isEqualTo("PetShop Mundo cão");
-        assertThat(description.path("nsu").asText()).isEqualTo("1234567890");
-        assertThat(description.path("codigoAutorizacao").asText()).isEqualTo("147258369");
-        assertThat(description.path("status").asText()).isEqualTo(status);
-        assertThat(paymentMethod.path("tipo").asText()).isEqualTo("AVISTA");
-        assertThat(paymentMethod.path("parcelas").isTextual()).isTrue();
-        assertThat(paymentMethod.path("parcelas").asText()).isEqualTo("1");
+        assertThat(mapper.readTree(mapper.writeValueAsString(response)))
+                .isEqualTo(mapper.readTree(expected));
+        assertThat(mapper.readValue(expected, PaymentResponse.class)).isEqualTo(response);
     }
 }
