@@ -7,17 +7,24 @@ import com.toolschallenge.dto.PaymentTransactionRequest;
 import com.toolschallenge.exception.PaymentException;
 import com.toolschallenge.model.PaymentStatus;
 import com.toolschallenge.model.PaymentTransaction;
+import com.toolschallenge.model.PaymentType;
 import com.toolschallenge.repository.PaymentTransactionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -85,6 +92,58 @@ class PaymentServiceTests {
         assertThat(description.status()).isEqualTo(status.getValue());
         assertThat(description.nsu()).isEqualTo(saved.getNsu());
         assertThat(description.codigoAutorizacao()).isEqualTo(saved.getAuthorizationCode());
+    }
+
+    @Test
+    void shouldNotWriteWhenPaymentIsNotFound() {
+        when(repository.findById("missing")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.findById("missing"))
+                .isInstanceOfSatisfying(PaymentException.class,
+                        exception -> assertThat(exception.getReason()).isEqualTo(PaymentException.Reason.NOT_FOUND));
+        assertThatThrownBy(() -> service.refund("missing"))
+                .isInstanceOfSatisfying(PaymentException.class,
+                        exception -> assertThat(exception.getReason()).isEqualTo(PaymentException.Reason.NOT_FOUND));
+
+        verify(repository, never()).flush();
+        verify(repository, never()).saveAndFlush(any(PaymentTransaction.class));
+        verifyNoInteractions(authorizer);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PaymentStatus.class, names = {"DENIED", "CANCELED"})
+    void shouldNotFlushWhenRefundIsInvalid(PaymentStatus status) {
+        var payment = payment(status);
+        when(repository.findById("001")).thenReturn(Optional.of(payment));
+
+        assertThatThrownBy(() -> service.refund("001"))
+                .isInstanceOfSatisfying(PaymentException.class,
+                        exception -> assertThat(exception.getReason()).isEqualTo(PaymentException.Reason.CONFLICT));
+
+        assertThat(payment.getStatus()).isEqualTo(status);
+        verify(repository, never()).flush();
+        verify(repository, never()).saveAndFlush(any(PaymentTransaction.class));
+        verifyNoInteractions(authorizer);
+    }
+
+    @Test
+    void shouldRefundWithoutAuthorizingAgain() {
+        var payment = payment(PaymentStatus.AUTHORIZED);
+        when(repository.findById("001")).thenReturn(Optional.of(payment));
+
+        var response = service.refund("001");
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.CANCELED);
+        assertThat(response.transacao().descricao().status()).isEqualTo("CANCELADO");
+        assertThat(response.transacao().descricao().codigoAutorizacao()).isEqualTo("147258369");
+        verify(repository).flush();
+        verifyNoInteractions(authorizer);
+    }
+
+    private PaymentTransaction payment(PaymentStatus status) {
+        return new PaymentTransaction("001", "4444********1234", new BigDecimal("500.50"),
+                LocalDateTime.of(2021, 5, 1, 18, 30), "PetShop Mundo cão", "1234567890",
+                status == PaymentStatus.DENIED ? null : "147258369", status, PaymentType.CASH, 1);
     }
 
     private PaymentRequest request(String ending) {

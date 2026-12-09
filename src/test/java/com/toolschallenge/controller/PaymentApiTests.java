@@ -46,18 +46,20 @@ class PaymentApiTests {
         assertThat(created.statusCode()).isEqualTo(201);
         JsonNode transaction = json(created).path("transacao");
         JsonNode description = transaction.path("descricao");
-        assertThat(transaction.path("id").asText()).isEqualTo("001");
-        assertThat(transaction.path("cartao").asText()).isEqualTo("4444********1234");
-        assertThat(description.path("valor").isTextual()).isTrue();
-        assertThat(description.path("valor").asText()).isEqualTo("500.50");
-        assertThat(description.path("dataHora").asText()).isEqualTo("01/05/2021 18:30:00");
-        assertThat(description.path("estabelecimento").asText()).isEqualTo("PetShop Mundo cão");
-        assertThat(description.path("status").asText()).isEqualTo("AUTORIZADO");
         assertThat(description.path("nsu").asText()).matches("[0-9]{10}");
         assertThat(description.path("codigoAutorizacao").asText()).matches("[0-9]{9}");
-        assertThat(transaction.path("formaPagamento").path("tipo").asText()).isEqualTo(type);
-        assertThat(transaction.path("formaPagamento").path("parcelas").isTextual()).isTrue();
-        assertThat(transaction.path("formaPagamento").path("parcelas").asText()).isEqualTo(installments);
+
+        String expected = """
+                {"transacao":{"cartao":"4444********1234","id":"001",
+                  "descricao":{"valor":"500.50","dataHora":"01/05/2021 18:30:00",
+                    "estabelecimento":"PetShop Mundo cão","nsu":"%s",
+                    "codigoAutorizacao":"%s","status":"AUTORIZADO"},
+                  "formaPagamento":{"tipo":"%s","parcelas":"%s"}}}
+                """.formatted(description.path("nsu").asText(),
+                description.path("codigoAutorizacao").asText(), type, installments);
+        assertThat(json(created)).isEqualTo(mapper.readTree(expected));
+        assertThat(created.headers().firstValue("Content-Type").orElseThrow())
+                .startsWith("application/json");
 
         URI location = URI.create(created.headers().firstValue("Location").orElseThrow());
         assertThat(location.getPath()).isEqualTo(PATH + "/001");
@@ -129,15 +131,16 @@ class PaymentApiTests {
         var created = send("POST", PATH, payment("duplicate", "1234", "AVISTA", "1"));
         assertThat(created.statusCode()).isEqualTo(201);
         var duplicate = send("POST", PATH, payment("duplicate", "0000", "AVISTA", "1"));
-        assertThat(duplicate.statusCode()).isEqualTo(409);
+        assertProblem(duplicate, 409);
         assertThat(json(send("GET", PATH + "/duplicate", null))).isEqualTo(json(created));
         assertThat(repository.count()).isEqualTo(1);
     }
 
     @Test
     void shouldReturnNotFoundForUnknownId() throws Exception {
-        assertThat(send("GET", PATH + "/missing", null).statusCode()).isEqualTo(404);
-        assertThat(send("POST", PATH + "/missing/estorno", null).statusCode()).isEqualTo(404);
+        assertProblem(send("GET", PATH + "/missing", null), 404);
+        assertProblem(send("POST", PATH + "/missing/estorno", null), 404);
+        assertThat(repository.count()).isZero();
     }
 
     @Test
@@ -145,9 +148,14 @@ class PaymentApiTests {
         for (String invalid : new String[]{"{}", "{", "null", payment("invalid", "1234", "AVISTA", "2"),
                 payment("invalid", "1234", "AVISTA", "1").replace("500.50", "0.00")}) {
             var response = send("POST", PATH, invalid);
-            assertThat(response.statusCode()).isEqualTo(400);
-            assertThat(json(response).path("detail").asText()).isNotBlank();
+            assertProblem(response, 400);
         }
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void shouldRejectMissingBodyWithoutPersistingPayment() throws Exception {
+        assertProblem(send("POST", PATH, null), 400);
         assertThat(repository.count()).isZero();
     }
 
@@ -156,7 +164,7 @@ class PaymentApiTests {
         String fullCard = "4444111122221234";
         var response = send("POST", PATH, payment("full-card", "1234", "AVISTA", "1")
                 .replace("4444********1234", fullCard));
-        assertThat(response.statusCode()).isEqualTo(400);
+        assertProblem(response, 400);
         assertThat(response.body()).doesNotContain(fullCard);
         assertThat(repository.count()).isZero();
     }
@@ -166,8 +174,16 @@ class PaymentApiTests {
         var request = buildRequest("POST", PATH, payment("race", "1234", "AVISTA", "1"));
         var first = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         var second = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-        assertThat(new int[]{first.get(20, TimeUnit.SECONDS).statusCode(), second.get(20, TimeUnit.SECONDS).statusCode()})
+        var firstResponse = first.get(20, TimeUnit.SECONDS);
+        var secondResponse = second.get(20, TimeUnit.SECONDS);
+        assertThat(new int[]{firstResponse.statusCode(), secondResponse.statusCode()})
                 .containsExactlyInAnyOrder(201, 409);
+        var created = firstResponse.statusCode() == 201 ? firstResponse : secondResponse;
+        var rejected = firstResponse.statusCode() == 409 ? firstResponse : secondResponse;
+        assertProblem(rejected, 409);
+        var found = send("GET", PATH + "/race", null);
+        assertThat(found.statusCode()).isEqualTo(200);
+        assertThat(json(found)).isEqualTo(json(created));
         assertThat(repository.count()).isEqualTo(1);
     }
 
@@ -177,10 +193,30 @@ class PaymentApiTests {
         var request = buildRequest("POST", PATH + "/race-refund/estorno", null);
         var first = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         var second = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-        assertThat(new int[]{first.get(20, TimeUnit.SECONDS).statusCode(), second.get(20, TimeUnit.SECONDS).statusCode()})
+        var firstResponse = first.get(20, TimeUnit.SECONDS);
+        var secondResponse = second.get(20, TimeUnit.SECONDS);
+        assertThat(new int[]{firstResponse.statusCode(), secondResponse.statusCode()})
                 .containsExactlyInAnyOrder(200, 409);
-        assertThat(json(send("GET", PATH + "/race-refund", null)).path("transacao")
-                .path("descricao").path("status").asText()).isEqualTo("CANCELADO");
+        var refunded = firstResponse.statusCode() == 200 ? firstResponse : secondResponse;
+        var rejected = firstResponse.statusCode() == 409 ? firstResponse : secondResponse;
+        assertProblem(rejected, 409);
+        var found = send("GET", PATH + "/race-refund", null);
+        assertThat(found.statusCode()).isEqualTo(200);
+        assertThat(json(found)).isEqualTo(json(refunded));
+        assertThat(json(found).path("transacao").path("descricao").path("status").asText())
+                .isEqualTo("CANCELADO");
+        assertThat(repository.count()).isEqualTo(1);
+    }
+
+    private void assertProblem(HttpResponse<String> response, int status) {
+        assertThat(response.statusCode()).isEqualTo(status);
+        assertThat(response.headers().firstValue("Content-Type").orElseThrow())
+                .startsWith("application/problem+json");
+        JsonNode problem = json(response);
+        assertThat(problem.path("status").asInt()).isEqualTo(status);
+        assertThat(problem.path("detail").asText()).isNotBlank();
+        assertThat(problem.has("stackTrace")).isFalse();
+        assertThat(problem.has("trace")).isFalse();
     }
 
     private String payment(String id, String cardEnding, String type, String installments) {
