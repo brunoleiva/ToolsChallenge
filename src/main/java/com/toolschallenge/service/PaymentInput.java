@@ -61,8 +61,15 @@ record PaymentInput(String id, String card, BigDecimal amount, LocalDateTime dat
         if (value == null) {
             throw PaymentException.invalid("dataHora é obrigatória.");
         }
+        if (value.length() != 19) {
+            throw PaymentException.invalid("dataHora deve ser uma data válida no formato dd/MM/aaaa HH:mm:ss.");
+        }
         try {
-            return LocalDateTime.parse(value, DATE_FORMAT);
+            LocalDateTime dateTime = LocalDateTime.parse(value, DATE_FORMAT);
+            if (dateTime.getYear() < 1) {
+                throw PaymentException.invalid("dataHora deve ter um ano entre 0001 e 9999.");
+            }
+            return dateTime;
         } catch (DateTimeParseException exception) {
             throw PaymentException.invalid("dataHora deve ser uma data válida no formato dd/MM/aaaa HH:mm:ss.");
         }

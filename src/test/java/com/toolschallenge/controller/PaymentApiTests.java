@@ -59,7 +59,9 @@ class PaymentApiTests {
         assertThat(transaction.path("formaPagamento").path("parcelas").isTextual()).isTrue();
         assertThat(transaction.path("formaPagamento").path("parcelas").asText()).isEqualTo(installments);
 
-        var found = send("GET", PATH + "/001", null);
+        URI location = URI.create(created.headers().firstValue("Location").orElseThrow());
+        assertThat(location.getPath()).isEqualTo(PATH + "/001");
+        var found = send("GET", location.getPath(), null);
         assertThat(found.statusCode()).isEqualTo(200);
         assertThat(json(found)).isEqualTo(json(created));
     }
@@ -73,6 +75,7 @@ class PaymentApiTests {
         assertThat(description.path("codigoAutorizacao").isNull()).isTrue();
         assertThat(json(send("GET", PATH + "/denied", null))).isEqualTo(json(denied));
         assertThat(send("POST", PATH + "/denied/estorno", null).statusCode()).isEqualTo(409);
+        assertThat(json(send("GET", PATH + "/denied", null))).isEqualTo(json(denied));
     }
 
     @Test
@@ -94,6 +97,7 @@ class PaymentApiTests {
         assertThat(canceledDescription.path("status").asText()).isEqualTo("CANCELADO");
         assertThat(json(send("GET", PATH + "/refund", null))).isEqualTo(json(refunded));
         assertThat(send("POST", PATH + "/refund/estorno", null).statusCode()).isEqualTo(409);
+        assertThat(json(send("GET", PATH + "/refund", null))).isEqualTo(json(refunded));
     }
 
     @Test
@@ -103,16 +107,21 @@ class PaymentApiTests {
         assertThat(json(empty).isArray()).isTrue();
         assertThat(json(empty).size()).isZero();
 
-        var first = send("POST", PATH, payment("a", "1234", "AVISTA", "1"));
         var second = send("POST", PATH, payment("b", "0000", "AVISTA", "1"));
+        var first = send("POST", PATH, payment("a", "1234", "AVISTA", "1"));
+        var third = send("POST", PATH, payment("c", "1234", "PARCELADO LOJA", "2"));
+        assertThat(third.statusCode()).isEqualTo(201);
+        var canceled = send("POST", PATH + "/c/estorno", null);
+        assertThat(canceled.statusCode()).isEqualTo(200);
         assertThat(first.statusCode()).isEqualTo(201);
         assertThat(second.statusCode()).isEqualTo(201);
         var response = send("GET", PATH, null);
         assertThat(response.statusCode()).isEqualTo(200);
         var list = json(response);
-        assertThat(list.size()).isEqualTo(2);
+        assertThat(list.size()).isEqualTo(3);
         assertThat(list.get(0)).isEqualTo(json(first));
         assertThat(list.get(1)).isEqualTo(json(second));
+        assertThat(list.get(2)).isEqualTo(json(canceled));
     }
 
     @Test
@@ -139,6 +148,16 @@ class PaymentApiTests {
             assertThat(response.statusCode()).isEqualTo(400);
             assertThat(json(response).path("detail").asText()).isNotBlank();
         }
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void shouldRejectFullCardNumberWithoutEchoingOrStoringIt() throws Exception {
+        String fullCard = "4444111122221234";
+        var response = send("POST", PATH, payment("full-card", "1234", "AVISTA", "1")
+                .replace("4444********1234", fullCard));
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(response.body()).doesNotContain(fullCard);
         assertThat(repository.count()).isZero();
     }
 

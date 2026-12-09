@@ -41,9 +41,19 @@ class PaymentInputTests {
 
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {"31/02/2021 18:30:00", "01/05/2021 24:00:00", "2021-05-01"})
+    @ValueSource(strings = {"31/02/2021 18:30:00", "01/05/2021 24:00:00", "2021-05-01",
+            "01/05/0000 18:30:00", "01/05/-0001 18:30:00", "01/05/+10000 18:30:00", "01/05/+02021 18:30:00",
+            "29/02/2021 18:30:00"})
     void shouldRejectInvalidDate(String date) {
         assertInvalid(request("500.50", date, "AVISTA", "1"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0.01,0.01", "1,1.00", "1.2,1.20", "99999999999999999.99,99999999999999999.99"})
+    void shouldPreserveFinancialPrecision(String value, String expected) {
+        var input = PaymentInput.from(request(value, "29/02/2024 18:30:00", "AVISTA", "1"));
+        assertThat(input.amount().toPlainString()).isEqualTo(expected);
+        assertThat(input.dateTime()).isEqualTo(LocalDateTime.of(2024, 2, 29, 18, 30));
     }
 
     @ParameterizedTest
