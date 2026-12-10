@@ -24,9 +24,12 @@ record PaymentInput(String id, String card, BigDecimal amount, LocalDateTime dat
         }
         var transaction = request.transacao();
         var description = transaction.descricao();
-        var method = transaction.formaPagamento();
-        if (description == null || method == null) {
-            throw PaymentException.invalid("descricao e formaPagamento são obrigatórias.");
+        var paymentMethod = transaction.formaPagamento();
+        if (description == null) {
+            throw PaymentException.invalid("descricao é obrigatória.");
+        }
+        if (paymentMethod == null) {
+            throw PaymentException.invalid("formaPagamento é obrigatória.");
         }
         if (transaction.id() == null || !transaction.id().matches("[A-Za-z0-9_-]{1,255}")) {
             throw PaymentException.invalid("id deve conter de 1 a 255 letras, números, hífens ou sublinhados.");
@@ -39,11 +42,14 @@ record PaymentInput(String id, String card, BigDecimal amount, LocalDateTime dat
             throw PaymentException.invalid("estabelecimento deve ter de 1 a 255 caracteres.");
         }
 
-        var type = PaymentType.fromValue(method.tipo())
+        var paymentType = PaymentType.fromValue(paymentMethod.tipo())
                 .orElseThrow(() -> PaymentException.invalid("tipo de pagamento inválido."));
-        int installments = parseInstallments(method.parcelas(), type);
-        return new PaymentInput(transaction.id(), transaction.cartao(), parseAmount(description.valor()),
-                parseDate(description.dataHora()), description.estabelecimento(), type, installments);
+        int installments = parseInstallments(paymentMethod.parcelas(), paymentType);
+        BigDecimal amount = parseAmount(description.valor());
+        LocalDateTime dateTime = parseDate(description.dataHora());
+
+        return new PaymentInput(transaction.id(), transaction.cartao(), amount,
+                dateTime, description.estabelecimento(), paymentType, installments);
     }
 
     private static BigDecimal parseAmount(String value) {
@@ -76,18 +82,21 @@ record PaymentInput(String id, String card, BigDecimal amount, LocalDateTime dat
     }
 
     private static int parseInstallments(String value, PaymentType type) {
+        if (value == null || !value.matches("[0-9]+")) {
+            throw PaymentException.invalid("parcelas deve ser um número inteiro positivo.");
+        }
+
         int installments;
         try {
-            if (value == null || !value.matches("[0-9]+")) {
-                throw new NumberFormatException();
-            }
             installments = Integer.parseInt(value);
         } catch (NumberFormatException exception) {
             throw PaymentException.invalid("parcelas deve ser um número inteiro positivo.");
         }
-        if ((type == PaymentType.CASH && installments != 1)
-                || (type != PaymentType.CASH && installments < 2)) {
-            throw PaymentException.invalid("Pagamento à vista exige uma parcela; parcelado exige pelo menos duas.");
+        if (type == PaymentType.CASH && installments != 1) {
+            throw PaymentException.invalid("Pagamento à vista exige uma parcela.");
+        }
+        if (type != PaymentType.CASH && installments < 2) {
+            throw PaymentException.invalid("Pagamento parcelado exige pelo menos duas parcelas.");
         }
         return installments;
     }

@@ -40,9 +40,17 @@ public class PaymentService {
         String nsu = String.format(Locale.ROOT, "%010d", random.nextLong(10_000_000_000L));
         String authorizationCode = status == PaymentStatus.AUTHORIZED
                 ? String.format(Locale.ROOT, "%09d", random.nextInt(1_000_000_000)) : null;
-        PaymentTransaction payment = new PaymentTransaction(input.id(), input.card(), input.amount(),
-                input.dateTime(), input.merchant(), nsu, authorizationCode, status,
-                input.paymentType(), input.installments());
+        PaymentTransaction payment = new PaymentTransaction(
+                input.id(),
+                input.card(),
+                input.amount(),
+                input.dateTime(),
+                input.merchant(),
+                nsu,
+                authorizationCode,
+                status,
+                input.paymentType(),
+                input.installments());
 
         return toResponse(repository.saveAndFlush(payment));
     }
@@ -72,12 +80,19 @@ public class PaymentService {
     }
 
     private PaymentResponse toResponse(PaymentTransaction payment) {
-        var description = new PaymentDescriptionResponse(payment.getAmount().toPlainString(),
-                payment.getDateTime().format(PaymentInput.DATE_FORMAT), payment.getMerchant(),
-                payment.getNsu(), payment.getAuthorizationCode(), payment.getStatus().getValue());
-        var method = new PaymentMethodDto(payment.getPaymentType().getValue(),
+        var description = new PaymentDescriptionResponse(
+                payment.getAmount().toPlainString(),
+                payment.getDateTime().format(PaymentInput.DATE_FORMAT),
+                payment.getMerchant(),
+                payment.getNsu(),
+                payment.getAuthorizationCode(),
+                payment.getStatus().getValue());
+        var paymentMethod = new PaymentMethodDto(
+                payment.getPaymentType().getValue(),
                 Integer.toString(payment.getInstallments()));
-        return new PaymentResponse(new PaymentTransactionResponse(payment.getCard(), payment.getId(),
-                description, method));
+        var transaction = new PaymentTransactionResponse(
+                payment.getCard(), payment.getId(), description, paymentMethod);
+
+        return new PaymentResponse(transaction);
     }
 }

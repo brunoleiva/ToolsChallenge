@@ -154,6 +154,38 @@ class PaymentApiTests {
     }
 
     @Test
+    void shouldRejectNonStringFieldsWithoutPersistingPayment() throws Exception {
+        String valid = payment("001", "1234", "AVISTA", "1");
+        for (String invalid : new String[]{
+                valid.replace("\"001\"", "1"),
+                valid.replace("\"500.50\"", "500.50"),
+                valid.replace("\"parcelas\":\"1\"", "\"parcelas\":1"),
+                valid.replace("\"PetShop Mundo cão\"", "true")}) {
+            assertProblem(send("POST", PATH, invalid), 400);
+        }
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void shouldRejectUnknownFieldsAndAmbiguousJson() throws Exception {
+        String valid = payment("001", "1234", "AVISTA", "1");
+        for (String invalid : new String[]{
+                valid.replace("\"valor\":", "\"status\":\"AUTORIZADO\",\"valor\":"),
+                valid.replace("\"valor\":", "\"nsu\":\"1234567890\",\"valor\":"),
+                valid.replace("\"valor\":", "\"codigoAutorizacao\":\"147258369\",\"valor\":"),
+                valid.replace("\"valor\":", "\"valor\":\"10.00\",\"valor\":"),
+                valid + "{}"}) {
+            assertProblem(send("POST", PATH, invalid), 400);
+        }
+        assertThat(repository.count()).isZero();
+
+        var created = send("POST", PATH, valid);
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(json(created).path("transacao").path("id").asText()).isEqualTo("001");
+        assertThat(repository.count()).isEqualTo(1);
+    }
+
+    @Test
     void shouldRejectMissingBodyWithoutPersistingPayment() throws Exception {
         assertProblem(send("POST", PATH, null), 400);
         assertThat(repository.count()).isZero();
