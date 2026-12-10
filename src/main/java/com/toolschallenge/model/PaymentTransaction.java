@@ -70,8 +70,11 @@ public class PaymentTransaction {
     }
 
     public void cancel() {
+        if (status == PaymentStatus.CANCELED) {
+            throw PaymentException.conflict("Este pagamento já foi estornado. Não é necessário solicitar outro estorno.");
+        }
         if (status != PaymentStatus.AUTHORIZED) {
-            throw PaymentException.conflict("Somente pagamentos autorizados podem ser estornados.");
+            throw PaymentException.conflict("Este pagamento não foi autorizado e, por isso, não pode ser estornado.");
         }
         status = PaymentStatus.CANCELED;
     }

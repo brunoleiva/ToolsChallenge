@@ -33,7 +33,7 @@ public class PaymentService {
     public PaymentResponse pay(PaymentRequest request) {
         PaymentInput input = PaymentInput.from(request);
         if (repository.existsById(input.id())) {
-            throw PaymentException.conflict("Já existe uma transação com esse id.");
+            throw PaymentException.conflict("Já existe um pagamento com esse ID. Consulte a transação existente ou use outro ID para um novo pagamento.");
         }
 
         PaymentStatus status = authorizer.authorize(input.card());

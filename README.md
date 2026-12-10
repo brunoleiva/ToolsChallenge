@@ -93,16 +93,18 @@ A consulta individual retorna o mesmo formato. A consulta geral retorna uma list
 | 404 Not Found | ID não encontrado na consulta ou no estorno |
 | 405 Method Not Allowed | Método HTTP não disponibilizado |
 | 409 Conflict | ID duplicado, estorno não permitido ou conflito de atualização |
+| 406 Not Acceptable | Formato de resposta solicitado não suportado |
 | 415 Unsupported Media Type | Tipo de conteúdo não suportado |
+| 500 Internal Server Error | Falha inesperada durante o processamento |
 
-Os erros tratados pela aplicação seguem o formato Problem Details. Por exemplo, para um ID duplicado:
+Os erros tratados pela aplicação seguem o formato Problem Details. Os campos `title` e `detail` estão em português e explicam o problema e, quando possível, como corrigi-lo. Os códigos HTTP permanecem os mesmos. Por exemplo, para um ID duplicado:
 
 ```json
 {
   "type": "about:blank",
-  "title": "Conflict",
+  "title": "Conflito na transação",
   "status": 409,
-  "detail": "Já existe uma transação com esse id.",
+  "detail": "Já existe um pagamento com esse ID. Consulte a transação existente ou use outro ID para um novo pagamento.",
   "instance": "/api/v1/pagamentos"
 }
 ```
@@ -119,7 +121,7 @@ O briefing define o contrato JSON e as operações, mas não especifica todas as
 - `AVISTA` exige uma parcela; `PARCELADO LOJA` e `PARCELADO EMISSOR` exigem pelo menos duas, dentro do limite do tipo `int`.
 - Cartões com final `0000` são negados pelo simulador; os demais cartões válidos são autorizados. Ambos os resultados são persistidos e retornam HTTP 201. O status de negócio é informado no JSON, independentemente do código HTTP de criação.
 - O NSU possui dez dígitos e é gerado aleatoriamente, sem garantia de unicidade ou sequência. O código de autorização tem nove dígitos e é nulo em pagamentos negados.
-- Apenas transações `AUTORIZADO` podem ser estornadas. O status `CANCELADO` foi incluído por constar no exemplo de estorno do briefing. Um segundo estorno, ou o estorno de um pagamento negado, retorna HTTP 409.
+- Apenas transações `AUTORIZADO` podem ser estornadas. O status `CANCELADO` foi incluído por constar no exemplo de estorno do briefing. Um segundo estorno, ou o estorno de um pagamento negado, retorna HTTP 409 com mensagens diferentes para explicar cada caso.
 
 ## Organização do código
 
@@ -154,7 +156,7 @@ Os testes utilizam H2 em memória, separado do banco local da aplicação. A su�
 
 ## Testando com o Postman
 
-A [collection ToolsChallenge](postman/ToolsChallenge.postman_collection.json) contém 34 requisições com testes das respostas HTTP e dos dados retornados. Ela complementa a suíte Java.
+A [collection ToolsChallenge](postman/ToolsChallenge.postman_collection.json) contém 34 requisições com testes das respostas HTTP e dos dados retornados. Ela complementa a suíte Java e também verifica os títulos e as mensagens de erro retornados pela API.
 
 1. Inicie a aplicação na porta 8080.
 2. Importe o arquivo `postman/ToolsChallenge.postman_collection.json` no Postman.

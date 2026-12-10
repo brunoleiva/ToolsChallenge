@@ -77,7 +77,8 @@ class PaymentApiTests {
         assertThat(description.path("status").asText()).isEqualTo("NEGADO");
         assertThat(description.path("codigoAutorizacao").isNull()).isTrue();
         assertThat(json(send("GET", PATH + "/denied", null))).isEqualTo(json(denied));
-        assertProblem(send("POST", PATH + "/denied/estorno", null), 409);
+        assertProblem(send("POST", PATH + "/denied/estorno", null), 409,
+                "Este pagamento não foi autorizado e, por isso, não pode ser estornado.");
         assertThat(json(send("GET", PATH + "/denied", null))).isEqualTo(json(denied));
     }
 
@@ -89,7 +90,8 @@ class PaymentApiTests {
         assertThat(refunded.statusCode()).isEqualTo(200);
         assertRefundPreservesPayment(created, refunded);
         assertThat(json(send("GET", PATH + "/refund", null))).isEqualTo(json(refunded));
-        assertProblem(send("POST", PATH + "/refund/estorno", null), 409);
+        assertProblem(send("POST", PATH + "/refund/estorno", null), 409,
+                "Este pagamento já foi estornado. Não é necessário solicitar outro estorno.");
         assertThat(json(send("GET", PATH + "/refund", null))).isEqualTo(json(refunded));
     }
 
@@ -122,15 +124,18 @@ class PaymentApiTests {
         var created = send("POST", PATH, payment("duplicate", "1234", "AVISTA", "1"));
         assertThat(created.statusCode()).isEqualTo(201);
         var duplicate = send("POST", PATH, payment("duplicate", "0000", "AVISTA", "1"));
-        assertProblem(duplicate, 409);
+        assertProblem(duplicate, 409,
+                "Já existe um pagamento com esse ID. Consulte a transação existente ou use outro ID para um novo pagamento.");
         assertThat(json(send("GET", PATH + "/duplicate", null))).isEqualTo(json(created));
         assertThat(repository.count()).isEqualTo(1);
     }
 
     @Test
     void shouldReturnNotFoundForUnknownId() throws Exception {
-        assertProblem(send("GET", PATH + "/missing", null), 404);
-        assertProblem(send("POST", PATH + "/missing/estorno", null), 404);
+        assertProblem(send("GET", PATH + "/missing", null), 404,
+                "Não encontramos uma transação com esse ID. Confira o identificador e tente novamente.");
+        assertProblem(send("POST", PATH + "/missing/estorno", null), 404,
+                "Não encontramos uma transação com esse ID. Confira o identificador e tente novamente.");
         assertThat(repository.count()).isZero();
     }
 
@@ -235,8 +240,12 @@ class PaymentApiTests {
                 .POST(HttpRequest.BodyPublishers.ofString(payment("new", "1234", "AVISTA", "1")))
                 .build();
         var response = client.send(unsupported, HttpResponse.BodyHandlers.ofString());
-        assertThat(response.statusCode()).isEqualTo(415);
-        assertThat(send("DELETE", PATH + "/original", null).statusCode()).isEqualTo(405);
+        assertProblem(response, 415,
+                "Envie o corpo da solicitação em JSON e use Content-Type: application/json.");
+        var deletion = send("DELETE", PATH + "/original", null);
+        assertProblem(deletion, 405,
+                "Este endereço não aceita o método HTTP utilizado. Consulte os métodos disponíveis no cabeçalho Allow.");
+        assertThat(deletion.headers().firstValue("Allow").orElseThrow()).contains("GET");
 
         var found = send("GET", PATH + "/original", null);
         assertThat(found.statusCode()).isEqualTo(200);
@@ -246,7 +255,8 @@ class PaymentApiTests {
 
     @Test
     void shouldRejectMissingBodyWithoutPersistingPayment() throws Exception {
-        assertProblem(send("POST", PATH, null), 400);
+        assertProblem(send("POST", PATH, null), 400,
+                "Envie os dados da transação no corpo da solicitação, em formato JSON.");
         assertThat(repository.count()).isZero();
     }
 
@@ -255,7 +265,8 @@ class PaymentApiTests {
         String fullCard = "4444111122221234";
         var response = send("POST", PATH, payment("full-card", "1234", "AVISTA", "1")
                 .replace("4444********1234", fullCard));
-        assertProblem(response, 400);
+        assertProblem(response, 400,
+                "Informe o cartão mascarado, com quatro dígitos no início e no fim, separados por 4 a 11 asteriscos. Exemplo: 4444********1234.");
         assertThat(response.body()).doesNotContain(fullCard);
         assertThat(repository.count()).isZero();
     }
@@ -299,6 +310,44 @@ class PaymentApiTests {
         assertThat(repository.count()).isEqualTo(1);
     }
 
+    @Test
+    void shouldExplainInvalidFieldsAndHowToCorrectThem() throws Exception {
+        String valid = payment("friendly", "1234", "AVISTA", "1");
+        assertProblem(send("POST", PATH, valid.replace("500.50", "0.00")), 400,
+                "O valor do pagamento deve ser maior que zero.");
+        assertProblem(send("POST", PATH, valid.replace("500.50", "1.234")), 400,
+                "Informe um valor positivo, com até 17 dígitos inteiros e duas casas decimais, usando ponto como separador. Exemplo: 500.50.");
+        assertProblem(send("POST", PATH, valid.replace("01/05/2021 18:30:00", "31/02/2021 18:30:00")), 400,
+                "Informe uma data e hora válidas no formato dd/MM/aaaa HH:mm:ss. Exemplo: 01/05/2021 18:30:00.");
+        assertProblem(send("POST", PATH, valid.replace("PetShop Mundo cão", "")), 400,
+                "Informe o nome do estabelecimento, com até 255 caracteres.");
+        assertProblem(send("POST", PATH, valid.replace("AVISTA", "OUTRO")), 400,
+                "Escolha uma forma de pagamento válida: AVISTA, PARCELADO LOJA ou PARCELADO EMISSOR.");
+        assertProblem(send("POST", PATH, payment("friendly", "1234", "AVISTA", "2")), 400,
+                "Para pagamento à vista, informe exatamente uma parcela.");
+        assertProblem(send("POST", PATH, payment("friendly", "1234", "PARCELADO LOJA", "1")), 400,
+                "Para pagamento parcelado, informe pelo menos duas parcelas.");
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void shouldExplainInvalidJsonWithoutExposingParserDetails() throws Exception {
+        String valid = payment("friendly", "1234", "AVISTA", "1");
+        assertProblem(send("POST", PATH, "{"), 400,
+                "Não foi possível ler os dados do pagamento. Envie um único objeto JSON válido, sem campos repetidos, e informe os valores dos campos como texto entre aspas.");
+        assertProblem(send("POST", PATH, valid.replace("\"500.50\"", "500.50")), 400,
+                "Não foi possível ler os dados do pagamento. Envie um único objeto JSON válido, sem campos repetidos, e informe os valores dos campos como texto entre aspas.");
+        assertProblem(send("POST", PATH, valid.replace("\"valor\":", "\"status\":\"AUTORIZADO\",\"valor\":")), 400,
+                "A solicitação contém campos não permitidos. Envie apenas os campos de entrada do pagamento; status, NSU e código de autorização são definidos pela aplicação.");
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void shouldExplainUnknownRoute() throws Exception {
+        assertProblem(send("GET", PATH + "/missing/unknown/route", null), 404,
+                "O endereço solicitado não foi encontrado. Confira a URL e tente novamente.");
+    }
+
     private void assertRefundPreservesPayment(HttpResponse<String> created, HttpResponse<String> refunded) {
         JsonNode expected = json(created);
         var description = (ObjectNode) expected.path("transacao").path("descricao");
@@ -313,9 +362,22 @@ class PaymentApiTests {
                 .startsWith("application/problem+json");
         JsonNode problem = json(response);
         assertThat(problem.path("status").asInt()).isEqualTo(status);
+        assertThat(problem.path("title").asText()).isEqualTo(switch (status) {
+            case 400 -> "Dados inválidos";
+            case 404 -> "Não encontrado";
+            case 405 -> "Método não permitido";
+            case 409 -> "Conflito na transação";
+            case 415 -> "Formato de conteúdo não suportado";
+            default -> throw new IllegalArgumentException("Status não previsto no teste: " + status);
+        });
         assertThat(problem.path("detail").asText()).isNotBlank();
         assertThat(problem.has("stackTrace")).isFalse();
         assertThat(problem.has("trace")).isFalse();
+    }
+
+    private void assertProblem(HttpResponse<String> response, int status, String detail) {
+        assertProblem(response, status);
+        assertThat(json(response).path("detail").asText()).isEqualTo(detail);
     }
 
     private String payment(String id, String cardEnding, String type, String installments) {

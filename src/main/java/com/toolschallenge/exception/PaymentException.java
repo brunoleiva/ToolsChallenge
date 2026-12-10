@@ -18,7 +18,7 @@ public class PaymentException extends RuntimeException {
     }
 
     public static PaymentException notFound() {
-        return new PaymentException(Reason.NOT_FOUND, "Transação não encontrada.");
+        return new PaymentException(Reason.NOT_FOUND, "Não encontramos uma transação com esse ID. Confira o identificador e tente novamente.");
     }
 
     public static PaymentException conflict(String message) {
