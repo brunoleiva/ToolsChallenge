@@ -82,9 +82,10 @@ class PaymentApiTests {
         assertThat(json(send("GET", PATH + "/denied", null))).isEqualTo(json(denied));
     }
 
-    @Test
-    void shouldRefundAndPreserveOriginalPaymentData() throws Exception {
-        var created = send("POST", PATH, payment("refund", "1234", "AVISTA", "1"));
+    @ParameterizedTest
+    @CsvSource({"AVISTA,1", "PARCELADO LOJA,2", "PARCELADO EMISSOR,3"})
+    void shouldRefundAndPreserveOriginalPaymentData(String type, String installments) throws Exception {
+        var created = send("POST", PATH, payment("refund", "1234", type, installments));
         assertThat(created.statusCode()).isEqualTo(201);
         var refunded = send("POST", PATH + "/refund/estorno", null);
         assertThat(refunded.statusCode()).isEqualTo(200);
@@ -251,6 +252,32 @@ class PaymentApiTests {
         assertThat(found.statusCode()).isEqualTo(200);
         assertThat(json(found)).isEqualTo(json(created));
         assertThat(repository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldRejectUnsupportedResponseFormatBeforeChangingPayments() throws Exception {
+        var created = send("POST", PATH, payment("original", "1234", "AVISTA", "1"));
+        assertThat(created.statusCode()).isEqualTo(201);
+
+        var creation = HttpRequest.newBuilder(URI.create("http://localhost:" + port + PATH))
+                .timeout(Duration.ofSeconds(20))
+                .header("Accept", "text/plain")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(payment("new", "1234", "AVISTA", "1")))
+                .build();
+        var refund = HttpRequest.newBuilder(URI.create("http://localhost:" + port + PATH + "/original/estorno"))
+                .timeout(Duration.ofSeconds(20))
+                .header("Accept", "text/plain")
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build();
+
+        assertThat(client.send(creation, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(406);
+        assertThat(client.send(refund, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(406);
+        assertThat(repository.existsById("new")).isFalse();
+        assertThat(repository.count()).isEqualTo(1);
+        var found = send("GET", PATH + "/original", null);
+        assertThat(found.statusCode()).isEqualTo(200);
+        assertThat(json(found)).isEqualTo(json(created));
     }
 
     @Test

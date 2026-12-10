@@ -7,18 +7,26 @@ API REST de pagamentos com cartão de crédito, desenvolvida em Java para o Tool
 - Java 21 e Spring Boot 4.1.3
 - Spring Web MVC, Spring Data JPA e Hibernate
 - H2 e Maven
-- JUnit, Mockito e AssertJ
+- JUnit, Mockito, AssertJ e JaCoCo
 
 ## Como executar
 
-É necessário ter o JDK 21 e o Maven disponíveis. Não é preciso instalar um banco de dados.
+É necessário ter o JDK 21. Não é preciso instalar um banco de dados nem o Maven separadamente: o projeto inclui o Maven Wrapper, que baixa a versão 3.9.12 na primeira execução e verifica a integridade do download.
 
 **Pelo IntelliJ IDEA:** abra o `pom.xml` como projeto Maven, configure o Project SDK e o JRE do Maven Runner para Java 21 e execute a classe `ToolsChallengeApplication`. O Maven integrado à IDE pode ser utilizado.
 
-**Pelo terminal:** na raiz do projeto, com Java e Maven configurados no ambiente, execute:
+**Pelo terminal:** configure o JDK 21 no `JAVA_HOME` ou no `PATH` e execute um dos comandos abaixo na raiz do projeto. A primeira execução precisa de acesso à internet para baixar o Maven e as dependências. Em Linux/macOS, é necessário ter `unzip` e `sha256sum` ou `shasum` disponíveis.
+
+Windows (PowerShell):
+
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+Linux/macOS:
 
 ```bash
-mvn spring-boot:run
+./mvnw spring-boot:run
 ```
 
 A API fica disponível em `http://localhost:8080/api/v1/pagamentos`. Não há interface web na raiz da aplicação.
@@ -35,6 +43,8 @@ O H2 armazena os dados em `data/`, uma pasta ignorada pelo Git. As transações 
 | POST | `/api/v1/pagamentos/{id}/estorno` | `200 OK` e transação cancelada |
 
 A consulta e o estorno por ID utilizam o identificador enviado no pagamento. O estorno não recebe corpo e não exclui o registro do banco.
+
+As respostas de sucesso são JSON (`application/json`). Se informar o cabeçalho `Accept`, inclua `application/json` ou aceite qualquer formato (`*/*`). Um formato incompatível retorna HTTP 406 antes do processamento do pagamento ou estorno.
 
 ### Exemplo de pagamento
 
@@ -90,14 +100,16 @@ A consulta individual retorna o mesmo formato. A consulta geral retorna uma list
 | HTTP | Quando ocorre |
 | --- | --- |
 | 400 Bad Request | JSON inválido, campos ausentes ou regras de entrada não atendidas |
-| 404 Not Found | ID não encontrado na consulta ou no estorno |
+| 404 Not Found | ID não encontrado ou endereço inexistente |
 | 405 Method Not Allowed | Método HTTP não disponibilizado |
-| 409 Conflict | ID duplicado, estorno não permitido ou conflito de atualização |
 | 406 Not Acceptable | Formato de resposta solicitado não suportado |
+| 409 Conflict | ID duplicado, estorno não permitido ou conflito de atualização |
+| 413 Content Too Large | Limite de tamanho da solicitação excedido, quando aplicável |
 | 415 Unsupported Media Type | Tipo de conteúdo não suportado |
 | 500 Internal Server Error | Falha inesperada durante o processamento |
+| 503 Service Unavailable | Serviço temporariamente indisponível |
 
-Os erros tratados pela aplicação seguem o formato Problem Details. Os campos `title` e `detail` estão em português e explicam o problema e, quando possível, como corrigi-lo. Os códigos HTTP permanecem os mesmos. Por exemplo, para um ID duplicado:
+Os erros tratados pela aplicação seguem o formato Problem Details. Os campos `title` e `detail` estão em português e explicam o problema e, quando possível, como corrigi-lo. Os erros gerados fora do Spring MVC podem ter outro formato. Um `Accept` incompatível também pode impedir a entrega do corpo de erro. Por exemplo, para um ID duplicado:
 
 ```json
 {
@@ -144,19 +156,31 @@ A estrutura foi mantida pequena, com responsabilidades claras e sem interfaces o
 
 ## Testes automatizados
 
-Para executar os testes e validar o build:
+Para executar os testes, empacotar a aplicação e gerar o relatório de cobertura, utilize o Maven Wrapper na raiz do projeto.
 
-```bash
-mvn clean verify
+Windows (PowerShell):
+
+```powershell
+.\mvnw.cmd clean verify
 ```
 
-No IntelliJ, abra a janela Maven e execute `clean` e depois `verify` em `Lifecycle`.
+Linux/macOS:
+
+```bash
+./mvnw clean verify
+```
+
+No IntelliJ, abra a janela Maven e execute `clean` e depois `verify` em `Lifecycle`. A execução pelo Maven integrado à IDE continua sendo uma opção.
 
 Os testes utilizam H2 em memória, separado do banco local da aplicação. A suíte inclui testes unitários, de contrato JSON, de persistência e de integração HTTP. São verificados os fluxos autorizados e negados, as modalidades de pagamento, consultas, estornos, validações de entrada, precisão monetária e conflitos de concorrência.
 
+Após um build bem-sucedido, abra `target/site/jacoco/index.html` no navegador para consultar a cobertura de instruções, linhas e condições por pacote e classe. Os resultados dos testes ficam em `target/surefire-reports/`. Os relatórios são gerados localmente e não são versionados. Não há uma meta mínima de cobertura imposta ao build.
+
+Na medição anterior aos últimos ajustes de testes, realizada em 10/12/2026, o relatório apresentou 97% de cobertura de instruções, 94,6% de linhas (228 de 241), 84% de ramificações e 100% das classes. Para conferir os números da versão atual, gere novamente o relatório com `verify`.
+
 ## Testando com o Postman
 
-A [collection ToolsChallenge](postman/ToolsChallenge.postman_collection.json) contém 34 requisições com testes das respostas HTTP e dos dados retornados. Ela complementa a suíte Java e também verifica os títulos e as mensagens de erro retornados pela API.
+A [collection ToolsChallenge](postman/ToolsChallenge.postman_collection.json) contém 35 requisições com testes das respostas HTTP e dos dados retornados. Ela complementa a suíte Java e também verifica os títulos e as mensagens de erro retornados pela API.
 
 1. Inicie a aplicação na porta 8080.
 2. Importe o arquivo `postman/ToolsChallenge.postman_collection.json` no Postman.
@@ -167,7 +191,7 @@ A [collection ToolsChallenge](postman/ToolsChallenge.postman_collection.json) co
 | --- | --- |
 | 01 - Pagamentos | À vista, parcelado loja, parcelado emissor e negado |
 | 02 - Consultas | Uma consulta por pagamento, listagem geral e ID inexistente |
-| 03 - Validações e erros | Duplicidade, entradas inválidas, JSON e protocolo HTTP |
+| 03 - Validações e erros | Duplicidade, entradas inválidas, JSON, Content-Type e Accept incompatíveis |
 | 04 - Estornos | Cancelamento à vista, consulta após estorno, conflitos e ID inexistente |
 
 ### Testando manualmente

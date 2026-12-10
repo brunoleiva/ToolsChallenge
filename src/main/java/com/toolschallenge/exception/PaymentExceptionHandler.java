@@ -59,7 +59,7 @@ public class PaymentExceptionHandler extends ResponseEntityExceptionHandler {
                     : "Confira os dados da solicitação e tente novamente.";
             case 404 -> "O endereço solicitado não foi encontrado. Confira a URL e tente novamente.";
             case 405 -> "Este endereço não aceita o método HTTP utilizado. Consulte os métodos disponíveis no cabeçalho Allow.";
-            case 406 -> "A resposta não está disponível no formato solicitado. Use application/json ou application/problem+json no cabeçalho Accept, conforme a operação.";
+            case 406 -> "A API retorna pagamentos em JSON. Use application/json no cabeçalho Accept ou aceite qualquer formato (*/*).";
             case 413 -> "A solicitação é muito grande. Reduza o tamanho do conteúdo e tente novamente.";
             case 415 -> "Envie o corpo da solicitação em JSON e use Content-Type: application/json.";
             case 503 -> "O serviço está temporariamente indisponível. Consulte a transação antes de repetir a operação.";

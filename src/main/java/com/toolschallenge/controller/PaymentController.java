@@ -3,6 +3,7 @@ package com.toolschallenge.controller;
 import com.toolschallenge.dto.PaymentRequest;
 import com.toolschallenge.dto.PaymentResponse;
 import com.toolschallenge.service.PaymentService;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,7 +16,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/pagamentos")
+@RequestMapping(value = "/api/v1/pagamentos", produces = MediaType.APPLICATION_JSON_VALUE)
 public class PaymentController {
 
     private final PaymentService service;

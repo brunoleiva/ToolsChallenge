@@ -77,6 +77,28 @@ class PaymentInputTests {
     }
 
     @Test
+    void shouldRejectIdAndMerchantAboveTheirLengthLimits() {
+        var valid = request("500.50", "01/05/2021 18:30:00", "AVISTA", "1").transacao();
+        assertInvalid(new PaymentRequest(new PaymentTransactionRequest(valid.cartao(), "a".repeat(256),
+                valid.descricao(), valid.formaPagamento())));
+        assertInvalid(new PaymentRequest(new PaymentTransactionRequest(valid.cartao(), valid.id(),
+                new PaymentDescriptionRequest("500.50", "01/05/2021 18:30:00", "a".repeat(256)),
+                valid.formaPagamento())));
+    }
+
+    @Test
+    void shouldAcceptIdAndMerchantAtTheirLengthLimits() {
+        var valid = request("500.50", "01/05/2021 18:30:00", "AVISTA", "1").transacao();
+        String id = "a".repeat(255);
+        String merchant = "a".repeat(255);
+        var input = PaymentInput.from(new PaymentRequest(new PaymentTransactionRequest(valid.cartao(), id,
+                new PaymentDescriptionRequest("500.50", "01/05/2021 18:30:00", merchant),
+                valid.formaPagamento())));
+        assertThat(input.id()).isEqualTo(id);
+        assertThat(input.merchant()).isEqualTo(merchant);
+    }
+
+    @Test
     void shouldRejectMissingIdMerchantAndNestedObjects() {
         var valid = request("500.50", "01/05/2021 18:30:00", "AVISTA", "1").transacao();
         assertInvalid(new PaymentRequest(new PaymentTransactionRequest(valid.cartao(), " ",

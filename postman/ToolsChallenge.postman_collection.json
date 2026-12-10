@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "ToolsChallenge",
-    "description": "Collection de testes da API ToolsChallenge (ambiente local).\n\n**Execução completa:** use Run collection e mantenha a ordem das quatro pastas. São 34 requisições. Cada pagamento gera seu próprio ID, sem limpar o banco H2.\n\n**Execução manual:** escolha um pagamento na pasta 01, execute a consulta correspondente na pasta 02 e, se quiser testar o estorno, use o pagamento à vista da pasta 04. Cada nova criação atualiza somente o ID e a resposta daquele cenário. A listagem geral funciona mesmo sem pagamentos prévios. Os testes de preservação ao final das pastas 03 e 04 precisam dos quatro pagamentos.\n\nOs códigos HTTP esperados aparecem nos nomes. HTTP 201 significa que a transação foi registrada, inclusive quando o status de negócio é NEGADO. Respostas 400, 404, 405, 409 e 415 são esperadas nos cenários negativos.\n\nA collection cria quatro registros por execução completa bem-sucedida, não apaga dados e utiliza somente cartões fictícios. Não crie variáveis de ambiente com os mesmos nomes das variáveis da collection.",
+    "description": "Collection de testes da API ToolsChallenge (ambiente local).\n\n**Execução completa:** use Run collection e mantenha a ordem das quatro pastas. São 35 requisições. Cada pagamento gera seu próprio ID, sem limpar o banco H2.\n\n**Execução manual:** escolha um pagamento na pasta 01, execute a consulta correspondente na pasta 02 e, se quiser testar o estorno, use o pagamento à vista da pasta 04. Cada nova criação atualiza somente o ID e a resposta daquele cenário. A listagem geral funciona mesmo sem pagamentos prévios. Os testes de preservação ao final das pastas 03 e 04 precisam dos quatro pagamentos.\n\nOs códigos HTTP esperados aparecem nos nomes. HTTP 201 significa que a transação foi registrada, inclusive quando o status de negócio é NEGADO. Respostas 400, 404, 405, 406, 409 e 415 são esperadas nos cenários negativos.\n\nA collection cria quatro registros por execução completa bem-sucedida, não apaga dados e utiliza somente cartões fictícios. Não crie variáveis de ambiente com os mesmos nomes das variáveis da collection.",
     "schema": "https://schema.postman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -1279,6 +1279,47 @@
             ],
             "url": "{{baseUrl}}/api/v1/pagamentos",
             "description": "Envia JSON com Content-Type text/plain, incompatível com o contrato.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"transacao\": {\"cartao\": \"4444********1234\", \"id\": \"{{invalidId}}\", \"descricao\": {\"valor\": \"500.50\", \"dataHora\": \"01/05/2021 18:30:00\", \"estabelecimento\": \"PetShop Mundo cão\"}, \"formaPagamento\": {\"tipo\": \"AVISTA\", \"parcelas\": \"1\"}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Rejeitar formato de resposta text/plain (406)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 406\", function () {",
+                  "    pm.response.to.have.status(406);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "text/plain"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/pagamentos",
+            "description": "Envia um pagamento válido com Accept text/plain. Espera HTTP 406 antes do processamento; a última consulta desta pasta confirma que o ID inválido não foi registrado.",
             "body": {
               "mode": "raw",
               "raw": "{\"transacao\": {\"cartao\": \"4444********1234\", \"id\": \"{{invalidId}}\", \"descricao\": {\"valor\": \"500.50\", \"dataHora\": \"01/05/2021 18:30:00\", \"estabelecimento\": \"PetShop Mundo cão\"}, \"formaPagamento\": {\"tipo\": \"AVISTA\", \"parcelas\": \"1\"}}}",
