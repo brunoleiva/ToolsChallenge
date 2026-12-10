@@ -10,6 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -76,7 +77,7 @@ class PaymentApiTests {
         assertThat(description.path("status").asText()).isEqualTo("NEGADO");
         assertThat(description.path("codigoAutorizacao").isNull()).isTrue();
         assertThat(json(send("GET", PATH + "/denied", null))).isEqualTo(json(denied));
-        assertThat(send("POST", PATH + "/denied/estorno", null).statusCode()).isEqualTo(409);
+        assertProblem(send("POST", PATH + "/denied/estorno", null), 409);
         assertThat(json(send("GET", PATH + "/denied", null))).isEqualTo(json(denied));
     }
 
@@ -86,19 +87,9 @@ class PaymentApiTests {
         assertThat(created.statusCode()).isEqualTo(201);
         var refunded = send("POST", PATH + "/refund/estorno", null);
         assertThat(refunded.statusCode()).isEqualTo(200);
-        var original = json(created).path("transacao");
-        var canceled = json(refunded).path("transacao");
-        var originalDescription = original.path("descricao");
-        var canceledDescription = canceled.path("descricao");
-        assertThat(canceled.path("id")).isEqualTo(original.path("id"));
-        assertThat(canceled.path("cartao")).isEqualTo(original.path("cartao"));
-        assertThat(canceled.path("formaPagamento")).isEqualTo(original.path("formaPagamento"));
-        for (String field : new String[]{"valor", "dataHora", "estabelecimento", "nsu", "codigoAutorizacao"}) {
-            assertThat(canceledDescription.path(field)).isEqualTo(originalDescription.path(field));
-        }
-        assertThat(canceledDescription.path("status").asText()).isEqualTo("CANCELADO");
+        assertRefundPreservesPayment(created, refunded);
         assertThat(json(send("GET", PATH + "/refund", null))).isEqualTo(json(refunded));
-        assertThat(send("POST", PATH + "/refund/estorno", null).statusCode()).isEqualTo(409);
+        assertProblem(send("POST", PATH + "/refund/estorno", null), 409);
         assertThat(json(send("GET", PATH + "/refund", null))).isEqualTo(json(refunded));
     }
 
@@ -185,6 +176,74 @@ class PaymentApiTests {
         assertThat(repository.count()).isEqualTo(1);
     }
 
+    @ParameterizedTest
+    @CsvSource({"0.01,0.01", "1,1.00", "1.2,1.20", "99999999999999999.99,99999999999999999.99"})
+    void shouldPreserveAmountAcrossPaymentQueryAndRefund(String amount, String expectedAmount) throws Exception {
+        String body = payment("0001", "1234", "AVISTA", "1").replace("500.50", amount);
+        var created = send("POST", PATH, body);
+        assertThat(created.statusCode()).isEqualTo(201);
+        var transaction = json(created).path("transacao");
+        assertThat(transaction.path("id").asText()).isEqualTo("0001");
+        assertThat(transaction.path("descricao").path("valor").asText()).isEqualTo(expectedAmount);
+
+        var found = send("GET", PATH + "/0001", null);
+        assertThat(found.statusCode()).isEqualTo(200);
+        assertThat(json(found)).isEqualTo(json(created));
+
+        var refunded = send("POST", PATH + "/0001/estorno", null);
+        assertThat(refunded.statusCode()).isEqualTo(200);
+        assertRefundPreservesPayment(created, refunded);
+        var saved = repository.findById("0001").orElseThrow();
+        assertThat(saved.getAmount().toPlainString()).isEqualTo(expectedAmount);
+        assertThat(saved.getStatus().getValue()).isEqualTo("CANCELADO");
+    }
+
+    @Test
+    void shouldRejectIncompletePaymentsWithoutChangingExistingPayment() throws Exception {
+        var created = send("POST", PATH, payment("original", "1234", "AVISTA", "1"));
+        assertThat(created.statusCode()).isEqualTo(201);
+        String valid = payment("new", "1234", "AVISTA", "1");
+
+        for (String invalid : new String[]{
+                "[]",
+                "{\"transacao\":null}",
+                "{\"transacao\":{}}",
+                valid.replace("\"new\"", "null"),
+                valid.replace("\"4444********1234\"", "null"),
+                valid.replace("\"500.50\"", "null"),
+                valid.replace("\"01/05/2021 18:30:00\"", "null"),
+                valid.replace("\"PetShop Mundo cão\"", "null"),
+                valid.replace("\"AVISTA\"", "null"),
+                valid.replace("\"parcelas\":\"1\"", "\"parcelas\":null")}) {
+            assertProblem(send("POST", PATH, invalid), 400);
+        }
+
+        var found = send("GET", PATH + "/original", null);
+        assertThat(found.statusCode()).isEqualTo(200);
+        assertThat(json(found)).isEqualTo(json(created));
+        assertThat(repository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldRejectUnsupportedHttpMethodAndContentType() throws Exception {
+        var created = send("POST", PATH, payment("original", "1234", "AVISTA", "1"));
+        assertThat(created.statusCode()).isEqualTo(201);
+
+        var unsupported = HttpRequest.newBuilder(URI.create("http://localhost:" + port + PATH))
+                .timeout(Duration.ofSeconds(20))
+                .header("Content-Type", "text/plain")
+                .POST(HttpRequest.BodyPublishers.ofString(payment("new", "1234", "AVISTA", "1")))
+                .build();
+        var response = client.send(unsupported, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(415);
+        assertThat(send("DELETE", PATH + "/original", null).statusCode()).isEqualTo(405);
+
+        var found = send("GET", PATH + "/original", null);
+        assertThat(found.statusCode()).isEqualTo(200);
+        assertThat(json(found)).isEqualTo(json(created));
+        assertThat(repository.count()).isEqualTo(1);
+    }
+
     @Test
     void shouldRejectMissingBodyWithoutPersistingPayment() throws Exception {
         assertProblem(send("POST", PATH, null), 400);
@@ -238,6 +297,14 @@ class PaymentApiTests {
         assertThat(json(found).path("transacao").path("descricao").path("status").asText())
                 .isEqualTo("CANCELADO");
         assertThat(repository.count()).isEqualTo(1);
+    }
+
+    private void assertRefundPreservesPayment(HttpResponse<String> created, HttpResponse<String> refunded) {
+        JsonNode expected = json(created);
+        var description = (ObjectNode) expected.path("transacao").path("descricao");
+        assertThat(description.path("status").asText()).isEqualTo("AUTORIZADO");
+        description.put("status", "CANCELADO");
+        assertThat(json(refunded)).isEqualTo(expected);
     }
 
     private void assertProblem(HttpResponse<String> response, int status) {
